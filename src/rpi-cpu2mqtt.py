@@ -449,6 +449,28 @@ def check_all_drive_temps():
     return drive_temps
 
 
+DIMM_HWMON_GLOB = "/sys/class/hwmon/hwmon*"
+
+
+def check_dimm_temps():
+    """Read DIMM temperatures from the DDR5 SPD5118 thermal hubs (hwmon chips
+    named 'spd5118', one per populated DIMM). Chips are ordered by hwmon index,
+    giving stable dimm_1..dimm_N keys across restarts."""
+    def _hwmon_num(path):
+        digits = re.sub(r"\D", "", os.path.basename(path))
+        return int(digits) if digits else 0
+
+    dimm_temps = {}
+    dimm_index = 0
+    for hwmon in sorted(glob.glob(DIMM_HWMON_GLOB), key=_hwmon_num):
+        if (get_hwmon_device_name(hwmon) or "").lower().startswith("spd5118"):
+            temp = get_hwmon_temp(hwmon)
+            if temp is not None:
+                dimm_index += 1
+                dimm_temps["dimm_" + str(dimm_index)] = temp
+    return dimm_temps
+
+
 def _list_ssd_devices():
     """Return [(device_path, friendly_name), ...] for non-rotational disks
     (NVMe and SATA SSDs). Rotational HDDs and virtual loop/ram devices are skipped."""
@@ -654,11 +676,18 @@ def print_measured_values(monitored_values):
         ("nvidia_gpu_freq",  "GPU Freq",   "MHz"),
         ("nvidia_gpu_power", "GPU Power",  "W"),
         ("nvidia_gpu_temp",  "GPU Temp",   "°C"),
-        ("amd_gpu_util",     "GPU Util",   "%"),
-        ("amd_gpu_mem",      "GPU Mem",    "%"),
-        ("amd_gpu_freq",     "GPU Freq",   "MHz"),
-        ("amd_gpu_power",    "GPU Power",  "W"),
-        ("amd_gpu_temp",     "GPU Temp",   "°C"),
+        ("amd_gpu_util",     "GPU1 Util",  "%"),
+        ("amd_gpu_mem",      "GPU1 Mem",   "%"),
+        ("amd_gpu_freq",     "GPU1 Freq",  "MHz"),
+        ("amd_gpu_power",    "GPU1 Power", "W"),
+        ("amd_gpu_temp",     "GPU1 Temp",  "°C"),
+        ("amd_gpu2_util",    "GPU2 Util",  "%"),
+        ("amd_gpu2_mem",     "GPU2 Mem",   "%"),
+        ("amd_gpu2_freq",    "GPU2 Freq",  "MHz"),
+        ("amd_gpu2_power",   "GPU2 Power", "W"),
+        ("amd_gpu2_temp",    "GPU2 Temp",  "°C"),
+        ("amd_gpu_vram",     "GPU1 VRAM",  "%"),
+        ("amd_gpu2_vram",    "GPU2 VRAM",  "%"),
     ]
     for key, label, unit in plain_metrics:
         if key in monitored_values:
@@ -683,6 +712,10 @@ def print_measured_values(monitored_values):
     if "drive_temps" in monitored_values:
         for device, temp in (monitored_values["drive_temps"] or {}).items():
             lines.append(_row(f"{device.capitalize()} Temp", _ctemp(f"{temp:.1f}")))
+
+    if "dimm_temps" in monitored_values:
+        for device, temp in (monitored_values["dimm_temps"] or {}).items():
+            lines.append(_row(f"{device.replace('_',' ').title()} Temp", _ctemp(f"{temp:.1f}")))
 
     if "ext_sensors" in monitored_values:
         for item in (monitored_values["ext_sensors"] or []):
@@ -852,6 +885,8 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:monitor", get_translation("monitor_off"))
         data["command_topic"] = config.mqtt_discovery_prefix + "/update/" + hostname + "/command"
         data["payload_press"] = "display_off"
+    elif what_config.startswith("dimm_") and what_config.endswith("_temp"):
+        add_common_attributes(data, "mdi:memory", "DIMM " + what_config.split("_")[1] + " " + get_translation("temperature"), "°C", "temperature", "measurement")
     elif what_config == device + "_temp":
         add_common_attributes(data, "hass:thermometer", device + " " + get_translation("temperature"), "°C", "temperature", "measurement")
     elif what_config == device + "_ssd_health":
@@ -901,15 +936,29 @@ def handle_specific_configurations(data, what_config, device):
     elif what_config == "nvidia_gpu_temp":
         add_common_attributes(data, "mdi:thermometer", "NVIDIA GPU Temperature", "°C", "temperature", "measurement")
     elif what_config == "amd_gpu_util":
-        add_common_attributes(data, "mdi:expansion-card", "AMD GPU Utilization", "%", None, "measurement")
+        add_common_attributes(data, "mdi:expansion-card", "AMD GPU 1 Utilization", "%", None, "measurement")
     elif what_config == "amd_gpu_mem":
-        add_common_attributes(data, "mdi:memory", "AMD GPU Memory", "%", None, "measurement")
+        add_common_attributes(data, "mdi:memory", "AMD GPU 1 Memory", "%", None, "measurement")
     elif what_config == "amd_gpu_freq":
-        add_common_attributes(data, "mdi:speedometer", "AMD GPU Frequency", "MHz", "frequency", "measurement")
+        add_common_attributes(data, "mdi:speedometer", "AMD GPU 1 Frequency", "MHz", "frequency", "measurement")
     elif what_config == "amd_gpu_power":
-        add_common_attributes(data, "mdi:flash", "AMD GPU Power", "W", "power", "measurement")
+        add_common_attributes(data, "mdi:flash", "AMD GPU 1 Power", "W", "power", "measurement")
     elif what_config == "amd_gpu_temp":
-        add_common_attributes(data, "mdi:thermometer", "AMD GPU Temperature", "°C", "temperature", "measurement")
+        add_common_attributes(data, "mdi:thermometer", "AMD GPU 1 Temperature", "°C", "temperature", "measurement")
+    elif what_config == "amd_gpu2_util":
+        add_common_attributes(data, "mdi:expansion-card", "AMD GPU 2 Utilization", "%", None, "measurement")
+    elif what_config == "amd_gpu2_mem":
+        add_common_attributes(data, "mdi:memory", "AMD GPU 2 Memory", "%", None, "measurement")
+    elif what_config == "amd_gpu2_freq":
+        add_common_attributes(data, "mdi:speedometer", "AMD GPU 2 Frequency", "MHz", "frequency", "measurement")
+    elif what_config == "amd_gpu2_power":
+        add_common_attributes(data, "mdi:flash", "AMD GPU 2 Power", "W", "power", "measurement")
+    elif what_config == "amd_gpu2_temp":
+        add_common_attributes(data, "mdi:thermometer", "AMD GPU 2 Temperature", "°C", "temperature", "measurement")
+    elif what_config == "amd_gpu_vram":
+        add_common_attributes(data, "mdi:memory", "AMD GPU 1 VRAM", "%", None, "measurement")
+    elif what_config == "amd_gpu2_vram":
+        add_common_attributes(data, "mdi:memory", "AMD GPU 2 VRAM", "%", None, "measurement")
 
 def config_json(what_config, device="0", hass_api=False):
     data = build_data_template(what_config)
@@ -1062,6 +1111,12 @@ def publish_to_hass_api(monitored_values):
                     state = temp
                     attributes = config_json(device + "_temp", device, True)
                     send_sensor_data_to_home_assistant(entity_id, state, attributes)
+            elif param == 'dimm_temps' and isinstance(value, dict):
+                for device, temp in value.items():
+                    entity_id = f"sensor.{hostname.replace('-','_')}_{device}_temp"
+                    state = temp
+                    attributes = config_json(device + "_temp", "0", True)
+                    send_sensor_data_to_home_assistant(entity_id, state, attributes)
             elif param == 'ssd_health' and isinstance(value, dict):
                 for device, metrics in value.items():
                     for metric, mval in metrics.items():
@@ -1117,7 +1172,7 @@ def publish_to_mqtt(monitored_values):
 
 
 def _publish_to_mqtt(client, monitored_values):
-    non_standard_values = ['restart_button', 'shutdown_button', 'display_control', 'drive_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'custom_scripts']
+    non_standard_values = ['restart_button', 'shutdown_button', 'display_control', 'drive_temps', 'dimm_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'custom_scripts']
   # Publish standard monitored values
     for key, value in monitored_values.items():
         if key not in non_standard_values and key in config.__dict__ and config.__dict__[key]:
@@ -1179,6 +1234,16 @@ def _publish_to_mqtt(client, monitored_values):
             if config.use_availability:
                 client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{device}_temp_availability", 'offline' if temp is None else 'online', qos=config.qos)
             client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + device + "_temp", temp, qos=config.qos, retain=config.retain)
+
+    if getattr(config, "dimm_temps", False) and "dimm_temps" in monitored_values:
+        for device, temp in monitored_values['dimm_temps'].items():
+            key = device + "_temp"
+            if config.discovery_messages:
+                client.publish(config.mqtt_discovery_prefix + "/sensor/" + config.mqtt_topic_prefix + "/" + hostname + "_" + key + "/config",
+                           config_json(key), qos=config.qos)
+            if config.use_availability:
+                client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}_availability", 'offline' if temp is None else 'online', qos=config.qos)
+            client.publish(config.mqtt_uns_structure + config.mqtt_topic_prefix + "/" + hostname + "/" + key, temp, qos=config.qos, retain=config.retain)
 
     if getattr(config, "ssd_health", False) and "ssd_health" in monitored_values:
         for device, metrics in monitored_values["ssd_health"].items():
@@ -1489,33 +1554,61 @@ def _read_cpu_voltage_hwmon():
     return None
 
 
-def _amd_gpu_device():
-    """Return the /sys/class/drm/cardN/device path of the first amdgpu card, or None."""
+SYSFS_DRM_GLOB = "/sys/class/drm/card[0-9]*/device"
+
+
+def _amdgpu_is_discrete(device):
+    """True for cards with their own VRAM sensors (discrete GPUs), False for
+    integrated graphics: dGPUs expose mem_busy_percent and a 'junction' temp."""
+    if os.path.exists(os.path.join(device, "mem_busy_percent")):
+        return True
+    for label in glob.glob(os.path.join(device, "hwmon", "hwmon*", "temp*_label")):
+        try:
+            with open(label) as f:
+                if "junction" in f.read().lower():
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def _amd_gpu_devices():
+    """Return the /sys/class/drm/cardN/device paths of all discrete amdgpu
+    cards (integrated GPUs skipped), in sorted card order."""
+    devices = []
     try:
-        for card in sorted(glob.glob("/sys/class/drm/card[0-9]*/device")):
+        for card in sorted(glob.glob(SYSFS_DRM_GLOB)):
             driver = os.path.join(card, "driver")
             if os.path.islink(driver) and os.path.basename(os.readlink(driver)) == "amdgpu":
-                return card
+                if _amdgpu_is_discrete(card):
+                    devices.append(card)
     except Exception:
         pass
-    return None
+    return devices
 
 
-def get_amd_gpu_stats():
+def get_amd_gpu_stats(device=None):
     """Read AMD GPU stats from sysfs (in-kernel amdgpu driver). No tools, no root.
+    device: specific amdgpu device path (see _amd_gpu_devices()); when omitted,
+    the first discrete card is used.
     Returns a dict of metric->value, or None if no amdgpu card is present."""
-    device = _amd_gpu_device()
-    if not device:
-        return None
+    if device is None:
+        devices = _amd_gpu_devices()
+        if not devices:
+            return None
+        device = devices[0]
     try:
-        hwmons = glob.glob(os.path.join(device, "hwmon", "hwmon*"))
+        hwmons = sorted(glob.glob(os.path.join(device, "hwmon", "hwmon*")))
         hwmon = hwmons[0] if hwmons else None
         freq = _read_sysfs_num(os.path.join(hwmon, "freq1_input"), 1e-6, 0) if hwmon else None
         if freq is None:
             freq = _amd_pp_dpm_sclk(os.path.join(device, "pp_dpm_sclk"))
+        vram_used = _read_sysfs_num(os.path.join(device, "mem_info_vram_used"))
+        vram_total = _read_sysfs_num(os.path.join(device, "mem_info_vram_total"))
         return {
             "util": _read_sysfs_num(os.path.join(device, "gpu_busy_percent")),
             "mem": _read_sysfs_num(os.path.join(device, "mem_busy_percent")),
+            "vram": round(vram_used * 100.0 / vram_total, 1) if vram_used is not None and vram_total else None,
             "freq": freq,
             "power": _read_sysfs_num(os.path.join(hwmon, "power1_average"), 1e-6, 2) if hwmon else None,
             "temp": _read_sysfs_num(os.path.join(hwmon, "temp1_input"), 1e-3, 1) if hwmon else None,
@@ -1584,6 +1677,8 @@ def collect_monitored_values():
         monitored_values["external_ipv6"] = get_external_ip(6)
     if config.drive_temps:
         monitored_values["drive_temps"] = check_all_drive_temps()
+    if getattr(config, "dimm_temps", False):
+        monitored_values["dimm_temps"] = check_dimm_temps()
     if getattr(config, "ssd_health", False):
         monitored_values["ssd_health"] = check_all_ssd_health()
     if config.rpi_power_status:
@@ -1612,13 +1707,20 @@ def collect_monitored_values():
             if getattr(config, "nvidia_gpu_" + k, False):
                 value = gpu.get(k)
                 monitored_values["nvidia_gpu_" + k] = value if value is not None else (None if config.use_availability else 0)
-    amd_keys = ["util", "mem", "freq", "power", "temp"]
-    if any(getattr(config, "amd_gpu_" + k, False) for k in amd_keys):
-        gpu = get_amd_gpu_stats() or {}
+    amd_keys = ["util", "mem", "freq", "power", "temp", "vram"]
+    amd_gpus = []
+    if any(getattr(config, "amd_gpu_" + k, False) for k in amd_keys) or \
+       any(getattr(config, "amd_gpu2_" + k, False) for k in amd_keys):
+        amd_gpus = _amd_gpu_devices()
+    for gpu_index, gpu_device in enumerate(amd_gpus):
+        gpu_prefix = "amd_gpu" if gpu_index == 0 else "amd_gpu" + str(gpu_index + 1)
+        gpu = None
         for k in amd_keys:
-            if getattr(config, "amd_gpu_" + k, False):
+            if getattr(config, gpu_prefix + "_" + k, False):
+                if gpu is None:
+                    gpu = get_amd_gpu_stats(gpu_device) or {}
                 value = gpu.get(k)
-                monitored_values["amd_gpu_" + k] = value if value is not None else (None if config.use_availability else 0)
+                monitored_values[gpu_prefix + "_" + k] = value if value is not None else (None if config.use_availability else 0)
 
     return monitored_values
 
