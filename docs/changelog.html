@@ -7,6 +7,7 @@
   <link rel="icon" type="image/png" href="images/logo_small.png" />
   <link rel="stylesheet" href="assets/styles.css" />
   <script src="assets/nav.js" defer></script>
+  <script defer src="https://m.masoko.net/core-util" data-website-id="cea85e2c-c730-4118-afeb-ab506840b885"></script>
 </head>
 <body>
   <header class="site-header">
@@ -35,7 +36,131 @@
     <main class="content">
       <h1>Changelog</h1>
 
-      <h2>v1.4.0</h2>
+      <h2>v1.5.0 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-12-16)</span></h2>
+
+      <p>A big feature release for desktops, home labs and tinkerers: <strong>sleep/wake
+        awareness</strong>, <strong>suspend &amp; hibernate</strong>, <strong>APC UPS
+        monitoring</strong>, <strong>LAN throughput tests</strong>, <strong>logged-in user
+        sessions</strong>, richer <strong>disk space</strong> sensors and an <strong>RFID
+        reader</strong> for Home Assistant tags. Every new feature is opt-in, so existing installs
+        keep working unchanged.</p>
+
+      <h3>✨ New Features</h3>
+
+      <h4>Sleep / wake state sensor</h4>
+      <ul>
+        <li>New <code>sleep_state</code> option adds a <strong>Sleep State</strong> sensor
+          (<code>awake</code> / <code>sleeping</code>) that updates the moment the machine suspends
+          or hibernates, and again on resume.</li>
+        <li>The service listens to <strong>systemd-logind over D-Bus</strong>
+          (<code>PrepareForSleep</code>) and holds a short "delay" inhibitor lock, so
+          <code>sleeping</code> is published before the system actually sleeps.</li>
+        <li>On resume it reconnects, publishes <code>awake</code> and sends fresh readings
+          immediately. Uses the pure-Python <code>jeepney</code> package; requires the service
+          and MQTT mode.</li>
+      </ul>
+
+      <h4>Display state sensor</h4>
+      <ul>
+        <li>With <code>display_control</code> enabled, a new <strong>Display</strong>
+          <code>binary_sensor</code> (<code>ON</code> / <code>OFF</code>) reports whether the monitor
+          is on, for use in Home Assistant automations.</li>
+        <li>Read with the same backend as the on/off buttons (<code>xset q</code>,
+          <code>wlr-randr</code>, <code>vcgencmd display_power</code>, <code>ddcutil getvcp d6</code>),
+          falling back to the kernel DRM connector DPMS state. Republished right after a button press.</li>
+        <li>New optional <code>display_state_command</code> for a custom check.</li>
+      </ul>
+
+      <h4>LAN throughput sensor (iperf3)</h4>
+      <ul>
+        <li>New <code>iperf3_targets</code> option runs an <strong>iperf3</strong> test from the
+          monitored host to each listed target (e.g. the Home Assistant host running
+          <code>iperf3 -s</code>) and publishes a <strong>LAN Throughput</strong> sensor in Mbit/s
+          per target.</li>
+        <li>Tests run every <code>iperf3_interval</code> seconds (default 1 hour) for
+          <code>iperf3_duration</code> seconds, with results cached on disk in between.</li>
+        <li>Optional per-target <code>reverse</code> (measure download) and <code>port</code>. The
+          installer can install <code>iperf3</code> and add a target.</li>
+      </ul>
+
+      <h4>Suspend and hibernate buttons</h4>
+      <ul>
+        <li>New <code>suspend_button</code> and <code>hibernate_button</code> options add
+          <strong>System Suspend</strong> and <strong>System Hibernate</strong> buttons in Home
+          Assistant, next to Restart and Shutdown.</li>
+        <li>They run <code>systemctl suspend</code> / <code>systemctl hibernate</code>, ignoring
+          desktop "block" inhibitors like the restart and shutdown buttons. Both are off by default.</li>
+        <li>Pair them with <code>sleep_state</code> and Wake on LAN to put a machine to sleep and
+          wake it from Home Assistant.</li>
+      </ul>
+
+      <h4>Disk free space and size in GiB</h4>
+      <ul>
+        <li>New <code>used_space_details</code> option publishes <strong>free space</strong> and
+          <strong>total size</strong> (GiB) for every monitored disk, next to the used % sensor:
+          <code>disk_free</code> / <code>disk_total</code> for <code>used_space_path</code>, and
+          <code>disk_free_&lt;name&gt;</code> / <code>disk_total_&lt;name&gt;</code> for each
+          <code>used_space_paths</code> entry.</li>
+        <li>Values match <code>df</code>'s Avail and Size columns. They use the <code>data_size</code>
+          device class, so Home Assistant can show them in GB or TB and use them in automations.</li>
+        <li>The <code>-d</code> display shows free/total next to each disk bar. Off by default.</li>
+      </ul>
+
+      <h4>Logged-in users and session control</h4>
+      <ul>
+        <li>New <code>user_sessions</code> option adds a <strong>Logged-in Users</strong> sensor:
+          the number of user sessions, with each session (user, desktop / remote / console, remote
+          host, tty, locked, login time) as attributes. Read from systemd-logind, else from utmp.</li>
+        <li>New <code>session_control</code> option adds <strong>Lock Sessions</strong>,
+          <strong>Log Out Remote Sessions</strong> (SSH) and <strong>Log Out All Sessions</strong>
+          buttons. Automations can lock or log out a single session with
+          <code>lock_session:&lt;id&gt;</code> / <code>logout_session:&lt;id&gt;</code>.</li>
+        <li>Both are off by default.</li>
+      </ul>
+
+      <h4>RFID reader (MFRC522 / RC522)</h4>
+      <ul>
+        <li>New <code>mfrc522</code> type for <code>ext_sensors</code> forwards RFID tags scanned on
+          an attached RC522 module to Home Assistant. Each scan is published as an MQTT
+          <strong>tag scanner</strong>, so it shows up under <em>Settings → Tags</em> and triggers
+          <em>Tag scanned</em> automations, plus a <strong>Last RFID Tag</strong> sensor (with a
+          <code>scanned_at</code> attribute).</li>
+        <li>Talks to the reader over SPI with <code>spidev</code> only (no RPi.GPIO, works on the
+          Pi 5). Reads 4, 7 and 10 byte UIDs (MIFARE Classic, Ultralight, NTAG). A tag left on the
+          reader counts as one scan.</li>
+        <li>Live scans need the systemd service and MQTT.</li>
+      </ul>
+
+      <h4>APC UPS monitoring</h4>
+      <ul>
+        <li>New <code>ups_status</code>, <code>ups_bcharge</code> and <code>ups_timeleft</code>
+          options read your UPS through <strong>apcupsd</strong> (<code>apcaccess status</code>)
+          and publish <strong>UPS Status</strong> (e.g. <code>ONLINE</code>, <code>ONBATT</code>),
+          <strong>UPS Battery Charge</strong> (%) and <strong>UPS Runtime Remaining</strong>
+          (min).</li>
+        <li>When apcupsd can't be reached, or reports <code>COMMLOST</code>, charge and runtime
+          are published as unavailable instead of <code>0</code>, so low-battery automations
+          don't fire on stale data.</li>
+        <li>Requires <code>apcupsd</code> to be installed and talking to the UPS. All three are
+          off by default.</li>
+      </ul>
+
+      <h3>🐛 Bug Fixes</h3>
+      <ul>
+        <li><strong>Swap sensor</strong> no longer crashes or prints shell errors when the
+          <code>swap</code> output is empty or the command fails; it now reports no value /
+          <code>0</code> like the other sensors.</li>
+      </ul>
+
+      <h3>⚙️ New config keys</h3>
+      <p><code>sleep_state</code>, <code>display_state_command</code>,
+        <code>iperf3_targets</code>, <code>iperf3_interval</code>, <code>iperf3_duration</code>,
+        <code>suspend_button</code>, <code>hibernate_button</code>,
+        <code>used_space_details</code>, <code>user_sessions</code>,
+        <code>session_control</code>, <code>ups_status</code>, <code>ups_bcharge</code>,
+        <code>ups_timeleft</code></p>
+
+      <h2>v1.4.0 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-14)</span></h2>
 
       <h3>✨ New Features</h3>
 
@@ -107,7 +232,8 @@
 
       <h3>⚙️ New config keys</h3>
       <p><code>local_ipv4</code>, <code>local_ipv6</code>, <code>external_ipv4</code>,
-        <code>external_ipv6</code>, <code>ssd_health</code></p>
+        <code>external_ipv6</code>, <code>ssd_health</code>, <code>custom_scripts</code>,
+        <code>custom_script_timeout</code></p>
 
       <h2>v1.3.3 <span style="font-weight:400;color:var(--text-soft);font-size:1rem">(2026-06-13)</span></h2>
 

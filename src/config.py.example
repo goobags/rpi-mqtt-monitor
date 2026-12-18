@@ -65,6 +65,15 @@ restart_button = True
 # Enable remote shutdown button in Home Assistant
 shutdown_button = True
 
+# Enable remote suspend (sleep to RAM) button in Home Assistant. Wake the machine with
+# Wake on LAN (rpi-mqtt-monitor -w) or its power button; pair with sleep_state below
+# to see in HA when it is asleep.
+suspend_button = False
+
+# Enable remote hibernate (sleep to disk) button in Home Assistant. Needs a swap
+# partition/file at least as large as RAM and hibernation set up in the OS.
+hibernate_button = False
+
 # Enable remote update of the script via Home Assistant
 update = True
 
@@ -79,6 +88,28 @@ os_user = 'os_user_to_be_replaced'
 # GNOME/generic Wayland). Set these if your setup needs a custom command.
 display_on_command = ''
 display_off_command = ''
+
+# Optional: command that prints the display state ("on"/"off", or "1"/"0") for the
+# Display binary_sensor. Leave empty to auto-detect (xset q, wlr-randr, vcgencmd,
+# ddcutil getvcp d6, then the kernel DRM connector DPMS state).
+display_state_command = ''
+
+# Publish a sleep state sensor ("awake"/"sleeping") that updates right before
+# suspend/hibernate and right after resume, via systemd-logind over D-Bus.
+# Needs the systemd service (--service), MQTT (not the HA API) and the jeepney package.
+sleep_state = False
+
+# Publish a "Logged-in Users" sensor: the number of user sessions (desktop, SSH,
+# console), with each session (user, kind, remote host, tty, locked, since) as
+# attributes. Read from systemd-logind (loginctl), else from utmp.
+user_sessions = False
+
+# Session control buttons in Home Assistant: Lock Sessions, Log Out Remote Sessions
+# (SSH) and Log Out All Sessions. Automations can also send "lock_session:<id>" or
+# "logout_session:<id>" to the command topic, with an id from the sensor's attributes.
+# Locking, and logging out other users, need root: run the service as root or give
+# its user passwordless sudo for loginctl. Needs the service (--service).
+session_control = False
 
 # Run custom scripts/programs on the host from Home Assistant buttons.
 # Each entry: ["/path/to/script", "mdi:icon", "unique_payload"]
@@ -109,6 +140,12 @@ cpu_load = True
 cpu_temp = True
 used_space = True
 used_space_path = '/'
+
+# APC UPS sensors (apcupsd required)
+ups_status = False
+ups_bcharge = False
+ups_timeleft = False
+
 # Monitor additional disk paths/drives, each as its own "used space" sensor.
 # 'name' is the friendly label (also used in the MQTT topic, slugified).
 # Add as many entries as needed. Uncomment and edit to enable.
@@ -116,6 +153,25 @@ used_space_path = '/'
 #     {'name': 'Home', 'path': '/home'},
 #     {'name': 'Data', 'path': '/mnt/data'},
 # ]
+
+# Also publish free space and total size (GiB) for every monitored disk above:
+# disk_free/disk_total for used_space_path and disk_free_<name>/disk_total_<name>
+# for each used_space_paths entry. Useful for automations on absolute free space.
+used_space_details = False
+
+# LAN throughput tests with iperf3 (sensor in Mbit/s per target). Needs iperf3 on this
+# host and an iperf3 server on each target (e.g. `sudo apt install iperf3`, then run
+# `iperf3 -s` as a service there, such as on your Home Assistant host).
+# Each entry: {'name': 'HA', 'host': '192.168.1.10'}; optional 'port' (default 5201)
+# and 'reverse': True to measure target -> this host (download) instead of upload.
+# Uncomment and edit to enable.
+# iperf3_targets = [
+#     {'name': 'HA', 'host': '192.168.1.10'},
+# ]
+# Seconds between iperf3 tests (results are reused in between) and length of each test.
+iperf3_interval = 3600
+iperf3_duration = 5
+
 voltage = False
 sys_clock_speed = False
 swap = False
@@ -182,6 +238,11 @@ cpu_thermal_zone = 'cpu'
 # read external sensors for temperature, humidity, pressure etc.
 ext_sensors = False
 #ext_sensors = [["Housing", "ds18b20", "0014531448ff", -300], ["ext2", "sht21", 0, [-300, 0]]] 
+# MFRC522 / RC522 RFID reader on SPI: ["Name", "mfrc522", spi, None]
+# spi: 0 = /dev/spidev0.0 (CE0), "0.1" = /dev/spidev0.1 (CE1). Needs SPI enabled
+# (raspi-config) and spidev in the venv: rpi_mon_env/bin/pip install spidev
+# Tag scans are sent to Home Assistant as tag scanner events (service mode only).
+#ext_sensors = [["Door", "mfrc522", 0, None]]
 
 # use availability, i.e. switch sensors to "unavailable" if there are issues reading them
 use_availability = False

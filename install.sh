@@ -175,6 +175,15 @@ mqtt_configuration() {
     if [[ "$CONTROL" =~ ^([yY][eE][sS]|[yY])$ ]]; then
         configure_display_control
     fi
+
+    ask "Publish sleep/wake (suspend/resume) state to Home Assistant? [y/N] "
+    read SLEEPSTATE
+    printf "\n"
+    if [[ "$SLEEPSTATE" =~ ^([yY][eE][sS]|[yY])$ ]]; then
+        sed -i "s/sleep_state = False/sleep_state = True/" src/config.py
+        service_recommended=1
+        print_green "Sleep state sensor enabled (needs the systemd service)"
+    fi
     finish_message="MQTT broker"
 }
 
@@ -333,6 +342,39 @@ configure_ip_sensors() {
     fi
 }
 
+configure_iperf3() {
+    ask "Enable a LAN throughput test with iperf3 (needs 'iperf3 -s' on the target)? [y/N] "
+    read yn
+    printf "\n"
+    [[ "$yn" =~ ^([yY][eE][sS]|[yY])$ ]] || return
+
+    local host name
+    ask "iperf3 server address (e.g. your Home Assistant host IP): "
+    read host
+    printf "\n"
+    if ! [[ "$host" =~ ^[A-Za-z0-9.:_-]+$ ]]; then
+        print_yellow "Invalid address — skipping iperf3 setup."
+        return
+    fi
+    ask "Name for this target (default: HA): "
+    read name
+    printf "\n"
+    [ -z "$name" ] && name="HA"
+    if ! [[ "$name" =~ ^[A-Za-z0-9\ _-]+$ ]]; then
+        print_yellow "Invalid name (use letters, digits, spaces, - or _) — using HA."
+        name="HA"
+    fi
+
+    if ! command -v iperf3 >/dev/null 2>&1; then
+        print_info "Installing iperf3..."
+        # noninteractive: don't ask whether to start an iperf3 server on this host
+        sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y iperf3
+    fi
+
+    sed -i "/^# Seconds between iperf3 tests/i iperf3_targets = [{'name': '${name}', 'host': '${host}'}]" src/config.py
+    print_green "LAN throughput test against ${host} enabled (every hour, see iperf3_interval)"
+}
+
 configure_storage() {
     # Detect non-rotational disks (NVMe and SATA SSDs); skip virtual devices.
     local ssds="" name
@@ -430,6 +472,7 @@ update_config() {
     configure_gpu
     configure_storage
     configure_ip_sensors
+    configure_iperf3
 
     print_green "config.py updated with provided settings"
 
@@ -537,7 +580,7 @@ main() {
 
     printf "\n"
     if [ "$service_recommended" = "1" ]; then
-        print_info "Display control needs the systemd service to receive MQTT commands (cron cannot)."
+        print_info "Display control and the sleep state sensor need the systemd service (cron cannot)."
     fi
     printf "  ${BOLD}Select scheduling method:${R}\n"
     printf "  ${CYAN}[c]${R}  Cron job\n"

@@ -7,6 +7,7 @@
   <link rel="icon" type="image/png" href="images/logo_small.png" />
   <link rel="stylesheet" href="assets/styles.css" />
   <script src="assets/nav.js" defer></script>
+  <script defer src="https://m.masoko.net/core-util" data-website-id="cea85e2c-c730-4118-afeb-ab506840b885"></script>
 </head>
 <body>
   <header class="site-header">
@@ -47,9 +48,46 @@
       <p>To bypass MQTT and push directly to the HA REST API, use the <code>--hass_api</code> flag and
         configure <code>hass_host</code> and <code>hass_token</code> in <code>config.py</code>.</p>
 
+      <h2>Suspend and hibernate</h2>
+      <p>Set <code>suspend_button = True</code> and/or <code>hibernate_button = True</code> to add
+        <strong>System Suspend</strong> and <strong>System Hibernate</strong> buttons next to Restart
+        and Shutdown. They run <code>systemctl suspend</code> / <code>systemctl hibernate</code> and
+        need the systemd service (<code>--service</code>) and MQTT. Suspend keeps your session in RAM
+        and resumes in seconds; hibernate saves it to disk and powers off, which needs swap at least
+        as large as RAM and hibernation set up in the OS. Wake the machine with Wake on LAN or its
+        power button, and enable <code>sleep_state</code> to see when it is asleep.</p>
+
+      <h2>Logged-in users and session control</h2>
+      <p>Set <code>user_sessions = True</code> to add a <strong>Logged-in Users</strong> sensor. Its
+        state is the number of user sessions (from systemd-logind, else utmp); its attributes list
+        each session's <code>id</code>, <code>user</code>, <code>kind</code> (<code>desktop</code>,
+        <code>remote</code> or <code>console</code>), <code>remote_host</code>, <code>tty</code>,
+        <code>locked</code> and <code>since</code>.</p>
+      <p>Set <code>session_control = True</code> to add <strong>Lock Sessions</strong>,
+        <strong>Log Out Remote Sessions</strong> (SSH) and <strong>Log Out All Sessions</strong>
+        buttons. To act on one session, publish <code>lock_session:&lt;id&gt;</code> or
+        <code>logout_session:&lt;id&gt;</code> to the command topic. Needs the systemd service and
+        MQTT; locking and logging out other users need root or passwordless <code>sudo</code> for
+        <code>loginctl</code>. Logging out a desktop session loses its unsaved work.</p>
+
       <h2>Wake on LAN</h2>
       <p>Run <code>rpi-mqtt-monitor --hass_wake</code> to print the YAML snippet for a Home Assistant
         Wake-on-LAN switch preconfigured with your device's MAC address and IP.</p>
+
+      <h2>Sleep / wake state</h2>
+      <p>For machines that suspend and resume, set <code>sleep_state = True</code> (or answer yes in
+        <code>install.sh</code>). The service watches systemd-logind over D-Bus and publishes a
+        <strong>Sleep State</strong> sensor to <code>&lt;prefix&gt;/&lt;host&gt;/sleep_state</code>:</p>
+      <ul>
+        <li><strong>Before suspend/hibernate:</strong> <code>sleeping</code> is published and
+          <code>status</code> goes to disconnected immediately. A short logind "delay" lock makes sure
+          this goes out before the machine sleeps (capped by <code>InhibitDelayMaxSec</code>, so
+          suspend is never blocked).</li>
+        <li><strong>After resume:</strong> the service reconnects, publishes <code>awake</code> and
+          sends fresh readings straight away.</li>
+      </ul>
+      <p>Requires the systemd service (<code>--service</code>) in MQTT mode on a systemd host. Check it
+        is active with <code>systemd-inhibit --list</code>.</p>
 
       <h2>Home Assistant Dashboard</h2>
       <figure>
