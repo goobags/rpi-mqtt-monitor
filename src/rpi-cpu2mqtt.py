@@ -2349,6 +2349,7 @@ def collect_disk_details():
 
 
 HWMON_GLOB = "/sys/class/hwmon/hwmon*"
+DRM_CARDS_GLOB = "/sys/class/drm"
 
 
 def check_hwmon_sensors():
@@ -2367,19 +2368,32 @@ def check_hwmon_sensors():
     for entry in getattr(config, "hwmon_sensors", []) or []:
         slug = _slugify(str(entry.get("name") or "sensor"))
         value = None
-        matches = [d for n, d in chips if n.startswith(str(entry.get("chip", "")))]
-        idx = int(entry.get("index", 0))
-        if 0 <= idx < len(matches):
+        if entry.get("card"):
+            # address the chip through a DRM card (card0/card1/...) so GPU
+            # sensors stay bound to the same physical card across boots
+            matches = sorted(glob.glob(
+                os.path.join(DRM_CARDS_GLOB, str(entry["card"]), "device", "hwmon", "hwmon*")))
+        else:
+            matches = [d for n, d in chips if n.startswith(str(entry.get("chip", "")))]
+        if entry.get("card"):
+            dirs = list(matches)  # one card can expose several hwmon chips; label selects
+        else:
+            idx = int(entry.get("index", 0))
+            dirs = matches[idx:idx + 1]
+        if dirs:
             label_want = str(entry.get("label", "")).strip().lower()
-            for t in sorted(glob.glob(os.path.join(matches[idx], "temp*_input"))):
-                label = ""
-                try:
-                    with open(t[:-len("_input")] + "_label") as f:
-                        label = f.read().strip().lower()
-                except Exception:
-                    pass
-                if label == label_want:
-                    value = _read_sysfs_num(t, 1e-3, 1)
+            for chip_dir in dirs:
+                for t in sorted(glob.glob(os.path.join(chip_dir, "temp*_input"))):
+                    label = ""
+                    try:
+                        with open(t[:-len("_input")] + "_label") as f:
+                            label = f.read().strip().lower()
+                    except Exception:
+                        pass
+                    if label == label_want:
+                        value = _read_sysfs_num(t, 1e-3, 1)
+                        break
+                if value is not None:
                     break
         values[slug] = value
     return values
