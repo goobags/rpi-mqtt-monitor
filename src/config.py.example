@@ -138,7 +138,8 @@ amd_gpu_link_width = False
 # the sensor id (shell_<slug>).
 shell_sensors = []
 # shell_sensors = [
-#     {"name": "Radiance", "command": "curl -sf -m 5 http://localhost:8000/v1/models -o /dev/null && echo ok || echo down", "icon": "mdi:brain"},
+#     # any HTTP response = server up; 401 is fine (auth is working):
+#     {"name": "Radiance", "command": "code=$(curl -s -o /dev/null -w %{http_code} -m 5 http://localhost:8000/v1/models); [ $code = 000 ] && echo down || echo up:$code", "icon": "mdi:brain"},
 #     {"name": "OOM events", "command": "journalctl -k --since -120s -q 2>/dev/null | grep -ci 'killed process' || true", "unit": "kills", "icon": "mdi:memory-alert"},
 # ]
 # Max seconds a shell_sensors command may run before it is killed.
