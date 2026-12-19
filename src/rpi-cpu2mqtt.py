@@ -1841,14 +1841,19 @@ def _publish_to_mqtt(client, monitored_values):
             entry = hw_entries.get(slug, {})
             topic = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}"
             if config.discovery_messages:
+                is_fan = str(entry.get("kind", "temp")).lower() == "fan"
                 data = {"state_topic": topic,
                         "name": str(entry.get("name") or slug).replace("_", " "),
                         "unique_id": hostname + "_" + key,
-                        "unit_of_measurement": "°C",
-                        "device_class": "temperature",
                         "state_class": "measurement",
-                        "icon": entry.get("icon") or "mdi:thermometer",
                         "device": build_device_info()}
+                if is_fan:
+                    data["unit_of_measurement"] = "RPM"
+                    data["icon"] = entry.get("icon") or "mdi:fan"
+                else:
+                    data["unit_of_measurement"] = "°C"
+                    data["device_class"] = "temperature"
+                    data["icon"] = entry.get("icon") or "mdi:thermometer"
                 client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
                                json.dumps(data), qos=config.qos)
             if value is not None:
@@ -2381,18 +2386,28 @@ def check_hwmon_sensors():
             idx = int(entry.get("index", 0))
             dirs = matches[idx:idx + 1]
         if dirs:
+            kind = str(entry.get("kind", "temp")).lower()
+            prefix = "fan" if kind == "fan" else "temp"
+            scale = 1 if kind == "fan" else 1e-3
+            ndigits = 0 if kind == "fan" else 1
             label_want = str(entry.get("label", "")).strip().lower()
+            input_nr = entry.get("input")
             for chip_dir in dirs:
-                for t in sorted(glob.glob(os.path.join(chip_dir, "temp*_input"))):
-                    label = ""
-                    try:
-                        with open(t[:-len("_input")] + "_label") as f:
-                            label = f.read().strip().lower()
-                    except Exception:
-                        pass
-                    if label == label_want:
-                        value = _read_sysfs_num(t, 1e-3, 1)
-                        break
+                if input_nr is not None:
+                    t = os.path.join(chip_dir, "%s%s_input" % (prefix, input_nr))
+                    if os.path.exists(t):
+                        value = _read_sysfs_num(t, scale, ndigits)
+                else:
+                    for t in sorted(glob.glob(os.path.join(chip_dir, prefix + "*_input"))):
+                        label = ""
+                        try:
+                            with open(t[:-len("_input")] + "_label") as f:
+                                label = f.read().strip().lower()
+                        except Exception:
+                            pass
+                        if label == label_want:
+                            value = _read_sysfs_num(t, scale, ndigits)
+                            break
                 if value is not None:
                     break
         values[slug] = value
