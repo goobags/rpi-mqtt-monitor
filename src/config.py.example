@@ -144,6 +144,15 @@ shell_sensors = []
 # ]
 # Max seconds a shell_sensors command may run before it is killed.
 shell_sensor_timeout = 20
+# Labeled hwmon temperatures, found by chip-name prefix, which occurrence, and
+# tempN_label - survives hwmon renumbering between boots. Publishes only while
+# present (HA marks it unavailable via expire_after when the sensor vanishes).
+hwmon_sensors = []
+# hwmon_sensors = [
+#     {"name": "GPU1 Junction", "chip": "amdgpu", "index": 0, "label": "junction"},
+#     {"name": "GPU2 VRAM Temp", "chip": "amdgpu", "index": 1, "label": "mem"},
+#     {"name": "NIC", "chip": "r8169", "index": 0, "label": ""},
+# ]
 
 # By default, the 'hostname' will be used as device name in home assistant.
 # To set a custom device name, uncomment the following line and set the custom name.

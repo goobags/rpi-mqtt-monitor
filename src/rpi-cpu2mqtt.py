@@ -1743,7 +1743,7 @@ def publish_to_mqtt(monitored_values):
 
 
 def _publish_to_mqtt(client, monitored_values):
-    non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'user_sessions', 'session_control', 'drive_temps', 'dimm_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'disk_details', 'iperf3', 'custom_scripts', 'shell_sensors']
+    non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'user_sessions', 'session_control', 'drive_temps', 'dimm_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'disk_details', 'iperf3', 'custom_scripts', 'shell_sensors', 'hwmon_sensors']
   # Publish standard monitored values
     for key, value in monitored_values.items():
         if key not in non_standard_values and key in config.__dict__ and config.__dict__[key]:
@@ -1832,6 +1832,27 @@ def _publish_to_mqtt(client, monitored_values):
                 client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
                                json.dumps(data), qos=config.qos)
             client.publish(topic, value, qos=config.qos, retain=config.retain)
+
+    if "hwmon_sensors" in monitored_values:
+        hw_entries = { _slugify(str(e.get("name") or "sensor")): e
+                       for e in getattr(config, "hwmon_sensors", []) or [] }
+        for slug, value in monitored_values["hwmon_sensors"].items():
+            key = "hwmon_" + slug
+            entry = hw_entries.get(slug, {})
+            topic = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}"
+            if config.discovery_messages:
+                data = {"state_topic": topic,
+                        "name": str(entry.get("name") or slug).replace("_", " "),
+                        "unique_id": hostname + "_" + key,
+                        "unit_of_measurement": "°C",
+                        "device_class": "temperature",
+                        "state_class": "measurement",
+                        "icon": entry.get("icon") or "mdi:thermometer",
+                        "device": build_device_info()}
+                client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
+                               json.dumps(data), qos=config.qos)
+            if value is not None:
+                client.publish(topic, value, qos=config.qos, retain=config.retain)
 
     if "disk_details" in monitored_values:
         for key, value in monitored_values["disk_details"].items():
@@ -2327,6 +2348,43 @@ def collect_disk_details():
     return details
 
 
+HWMON_GLOB = "/sys/class/hwmon/hwmon*"
+
+
+def check_hwmon_sensors():
+    """Read labeled temperatures from /sys hwmon chips, located by chip-name
+    prefix (+ occurrence index) and tempN_label, so hwmon renumbering between
+    boots is harmless. Returns {slug: degrees-C or None when the sensor is
+    gone}. Fork-custom feature (not upstream)."""
+    values = {}
+    chips = []
+    for d in sorted(glob.glob(HWMON_GLOB)):
+        try:
+            with open(os.path.join(d, "name")) as f:
+                chips.append((f.read().strip(), d))
+        except Exception:
+            pass
+    for entry in getattr(config, "hwmon_sensors", []) or []:
+        slug = _slugify(str(entry.get("name") or "sensor"))
+        value = None
+        matches = [d for n, d in chips if n.startswith(str(entry.get("chip", "")))]
+        idx = int(entry.get("index", 0))
+        if 0 <= idx < len(matches):
+            label_want = str(entry.get("label", "")).strip().lower()
+            for t in sorted(glob.glob(os.path.join(matches[idx], "temp*_input"))):
+                label = ""
+                try:
+                    with open(t[:-len("_input")] + "_label") as f:
+                        label = f.read().strip().lower()
+                except Exception:
+                    pass
+                if label == label_want:
+                    value = _read_sysfs_num(t, 1e-3, 1)
+                    break
+        values[slug] = value
+    return values
+
+
 def check_shell_sensors():
     """Run each configured shell command and return {slug: value}. Values are the
     first line of stdout; integers/floats are coerced so HA gets numbers. A failed
@@ -2409,6 +2467,8 @@ def collect_monitored_values():
         monitored_values["ext_sensors"] = read_ext_sensors()
     if getattr(config, "shell_sensors", None):
         monitored_values["shell_sensors"] = check_shell_sensors()
+    if getattr(config, "hwmon_sensors", None):
+        monitored_values["hwmon_sensors"] = check_hwmon_sensors()
     if config.net_io:
         data_sent, data_received = get_network_data()
         monitored_values["data_sent"] = data_sent
