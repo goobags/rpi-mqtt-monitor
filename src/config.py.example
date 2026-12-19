@@ -127,6 +127,23 @@ custom_scripts = []
 # Max seconds a custom script may run before it is killed.
 # custom_script_timeout = 300
 
+# --- Fork additions (goobags/rpi-mqtt-monitor, branch custom) ---
+# Per-card discrete AMD GPU extras (paired amd_gpu2_* flags for the second card):
+amd_gpu_fan = False
+amd_gpu_power_cap = False
+amd_gpu_link_speed = False
+amd_gpu_link_width = False
+# Polled shell-command sensors: each command's first stdout line becomes the
+# state (numeric output is published as a number). 'name' is slugified into
+# the sensor id (shell_<slug>).
+shell_sensors = []
+# shell_sensors = [
+#     {"name": "Radiance", "command": "curl -sf -m 5 http://localhost:8000/v1/models -o /dev/null && echo ok || echo down", "icon": "mdi:brain"},
+#     {"name": "OOM events", "command": "journalctl -k --since -120s -q 2>/dev/null | grep -ci 'killed process' || true", "unit": "kills", "icon": "mdi:memory-alert"},
+# ]
+# Max seconds a shell_sensors command may run before it is killed.
+shell_sensor_timeout = 20
+
 # By default, the 'hostname' will be used as device name in home assistant.
 # To set a custom device name, uncomment the following line and set the custom name.
 # ha_device_name = 'device_name_to_use'

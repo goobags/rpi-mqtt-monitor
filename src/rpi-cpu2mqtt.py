@@ -1122,6 +1122,14 @@ def print_measured_values(monitored_values):
         ("amd_gpu2_temp",    "GPU2 Temp",  "°C"),
         ("amd_gpu_vram",     "GPU1 VRAM",  "%"),
         ("amd_gpu2_vram",    "GPU2 VRAM",  "%"),
+        ("amd_gpu_fan",      "GPU1 Fan",   "RPM"),
+        ("amd_gpu2_fan",     "GPU2 Fan",   "RPM"),
+        ("amd_gpu_power_cap","GPU1 Cap",   "W"),
+        ("amd_gpu2_power_cap","GPU2 Cap",  "W"),
+        ("amd_gpu_link_speed","GPU1 PCIe", "GT/s"),
+        ("amd_gpu2_link_speed","GPU2 PCIe","GT/s"),
+        ("amd_gpu_link_width","GPU1 Width", "x"),
+        ("amd_gpu2_link_width","GPU2 Width","x"),
     ]
     for key, label, unit in plain_metrics:
         if key in monitored_values:
@@ -1486,6 +1494,14 @@ def handle_specific_configurations(data, what_config, device):
         add_common_attributes(data, "mdi:memory", "AMD GPU 1 VRAM", "%", None, "measurement")
     elif what_config == "amd_gpu2_vram":
         add_common_attributes(data, "mdi:memory", "AMD GPU 2 VRAM", "%", None, "measurement")
+    elif re.match(r"amd_gpu2?_(fan|power_cap|link_speed|link_width)$", what_config):
+        _m = re.match(r"amd_gpu(2?)_(.+)$", what_config)
+        _lbl = {"fan": ("mdi:fan", "Fan", "RPM", None, "measurement"),
+                "power_cap": ("mdi:lightning-bolt-circle", "Power Cap", "W", "power", "measurement"),
+                "link_speed": ("mdi:pci-card", "PCIe Speed", "GT/s", None, "measurement"),
+                "link_width": ("mdi:pci-card", "PCIe Width", None, None, None)}[_m.group(2)]
+        add_common_attributes(data, _lbl[0], "AMD GPU " + (_m.group(1) or "1") + " " + _lbl[1],
+                              _lbl[2], _lbl[3], _lbl[4])
 
 def config_json(what_config, device="0", hass_api=False):
     data = build_data_template(what_config)
@@ -1727,7 +1743,7 @@ def publish_to_mqtt(monitored_values):
 
 
 def _publish_to_mqtt(client, monitored_values):
-    non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'user_sessions', 'session_control', 'drive_temps', 'dimm_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'disk_details', 'iperf3', 'custom_scripts']
+    non_standard_values = ['restart_button', 'shutdown_button', 'suspend_button', 'hibernate_button', 'display_control', 'display_state', 'user_sessions', 'session_control', 'drive_temps', 'dimm_temps', 'ssd_health', 'ext_sensors', 'used_space_paths', 'disk_details', 'iperf3', 'custom_scripts', 'shell_sensors']
   # Publish standard monitored values
     for key, value in monitored_values.items():
         if key not in non_standard_values and key in config.__dict__ and config.__dict__[key]:
@@ -1797,6 +1813,25 @@ def _publish_to_mqtt(client, monitored_values):
                                'offline' if value is None else 'online', qos=config.qos)
             client.publish(f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}",
                            value, qos=config.qos, retain=config.retain)
+
+    if "shell_sensors" in monitored_values:
+        entries = { _slugify(str(e.get("name") or "cmd")): e
+                    for e in getattr(config, "shell_sensors", []) or [] }
+        for slug, value in monitored_values["shell_sensors"].items():
+            key = "shell_" + slug
+            entry = entries.get(slug, {})
+            topic = f"{config.mqtt_uns_structure}{config.mqtt_topic_prefix}/{hostname}/{key}"
+            if config.discovery_messages:
+                data = {"state_topic": topic,
+                        "name": str(entry.get("name") or slug).replace("_", " "),
+                        "unique_id": hostname + "_" + key,
+                        "icon": entry.get("icon") or "mdi:console",
+                        "device": build_device_info()}
+                if entry.get("unit"):
+                    data["unit_of_measurement"] = entry["unit"]
+                client.publish(f"{config.mqtt_discovery_prefix}/sensor/{config.mqtt_topic_prefix}/{hostname}_{key}/config",
+                               json.dumps(data), qos=config.qos)
+            client.publish(topic, value, qos=config.qos, retain=config.retain)
 
     if "disk_details" in monitored_values:
         for key, value in monitored_values["disk_details"].items():
@@ -2240,7 +2275,20 @@ def get_amd_gpu_stats(device=None):
             "freq": freq,
             "power": _read_sysfs_num(os.path.join(hwmon, "power1_average"), 1e-6, 2) if hwmon else None,
             "temp": _read_sysfs_num(os.path.join(hwmon, "temp1_input"), 1e-3, 1) if hwmon else None,
+            "fan": _read_sysfs_num(os.path.join(hwmon, "fan1_input")) if hwmon else None,
+            "power_cap": _read_sysfs_num(os.path.join(hwmon, "power1_cap"), 1e-6) if hwmon else None,
+            "link_speed": _amd_link_speed(os.path.join(device, "current_link_speed")),
+            "link_width": _read_sysfs_num(os.path.join(device, "current_link_width")),
         }
+    except Exception:
+        return None
+
+
+def _amd_link_speed(path):
+    """PCIe current_link_speed file is text like '8.0 GT/s PCIe'; return the float GT/s."""
+    try:
+        with open(path) as f:
+            return float(f.read().split()[0])
     except Exception:
         return None
 
@@ -2277,6 +2325,28 @@ def collect_disk_details():
         details["disk_free" + suffix] = free
         details["disk_total" + suffix] = total
     return details
+
+
+def check_shell_sensors():
+    """Run each configured shell command and return {slug: value}. Values are the
+    first line of stdout; integers/floats are coerced so HA gets numbers. A failed
+    or empty command publishes 'error'. Fork-custom feature (not upstream)."""
+    values = {}
+    for entry in getattr(config, "shell_sensors", []) or []:
+        slug = _slugify(str(entry.get("name") or "cmd"))
+        try:
+            out = subprocess.run(str(entry["command"]), shell=True, capture_output=True,
+                                 text=True, timeout=getattr(config, "shell_sensor_timeout", 20))
+            text = out.stdout.strip()
+            value = text.splitlines()[0] if text else "error"
+            if re.fullmatch(r"-?\d+", value):
+                value = int(value)
+            elif re.fullmatch(r"-?\d+\.\d+", value):
+                value = float(value)
+        except Exception:
+            value = "error"
+        values[slug] = value
+    return values
 
 
 def collect_monitored_values():
@@ -2337,6 +2407,8 @@ def collect_monitored_values():
         monitored_values["user_sessions"] = get_user_sessions()
     if config.ext_sensors:
         monitored_values["ext_sensors"] = read_ext_sensors()
+    if getattr(config, "shell_sensors", None):
+        monitored_values["shell_sensors"] = check_shell_sensors()
     if config.net_io:
         data_sent, data_received = get_network_data()
         monitored_values["data_sent"] = data_sent
@@ -2371,7 +2443,8 @@ def collect_monitored_values():
             if getattr(config, "nvidia_gpu_" + k, False):
                 value = gpu.get(k)
                 monitored_values["nvidia_gpu_" + k] = value if value is not None else (None if config.use_availability else 0)
-    amd_keys = ["util", "mem", "freq", "power", "temp", "vram"]
+    amd_keys = ["util", "mem", "freq", "power", "temp", "vram",
+                "fan", "power_cap", "link_speed", "link_width"]
     amd_gpus = []
     if any(getattr(config, "amd_gpu_" + k, False) for k in amd_keys) or \
        any(getattr(config, "amd_gpu2_" + k, False) for k in amd_keys):
